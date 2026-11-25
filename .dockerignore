@@ -1,0 +1,5 @@
+# Keep secrets and the application document root out of the build context.
+.env
+.env.*
+html
+.git
