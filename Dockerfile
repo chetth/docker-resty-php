@@ -13,47 +13,72 @@ ARG ALPINE_VERSION=3.24
 FROM php:${PHP_VERSION}-fpm-alpine${ALPINE_VERSION}
 
 #### PHP extensions ##############################
-RUN apk add --update --no-cache --virtual .ext-deps \
+# The compiler toolchain ($PHPIZE_DEPS) and the -dev packages are installed,
+# used and removed inside this single RUN, so they never reach an image layer.
+# Deleting them in a later RUN would hide them but keep them in the image.
+# After the build, scanelf lists the shared libraries the compiled extensions
+# link against; those are kept as the runtime-only set `.php-ext-rundeps`.
+#
+# PHP >= 8.5 compiles OPcache into the core, so it is no longer installed here.
+# mbstring is required for multibyte (e.g. Thai) text by most PHP applications.
+# It is built into the 8.5 images; the php:8.6 images dropped it, so build it
+# only when missing.
+#
+# gd is built with FreeType, JPEG and WebP. intl needs `icu-data-full`: Alpine's
+# icu-libs ships English locale data only, so without it th_TH (and every other
+# non-English locale) silently formats as English. It is a data package that no
+# extension links against, so scanelf cannot find it; it is installed by name.
+#
+# PECL versions are pinned for reproducible builds; bump deliberately.
+RUN set -eux; \
+    apk add --no-cache --virtual .ext-deps \
         $PHPIZE_DEPS \
         libjpeg-turbo-dev \
         libwebp-dev \
         libpng-dev \
         freetype-dev \
-        openssl-dev pcre2-dev pcre2-tools pcre2 \
-        libmemcached zlib cyrus-sasl libmemcached-dev zlib-dev cyrus-sasl-dev \
+        openssl-dev pcre2-dev \
+        libmemcached-dev zlib-dev cyrus-sasl-dev \
         libzip-dev imagemagick-dev \
-        libjpeg-turbo-dev libjpeg libjpeg-turbo \
         icu-dev \
         oniguruma-dev \
-        linux-headers
-
-# PHP >= 8.5 compiles OPcache into the core, so it is no longer installed here.
-# mbstring is required for multibyte (e.g. Thai) text by most PHP applications.
-# It is built into the 8.5 images; the php:8.6 images dropped it, so build it
-# only when missing.
-RUN \
-    docker-php-ext-configure pdo_mysql && \
-    docker-php-ext-configure exif && \
-    docker-php-ext-configure zip && \
-    docker-php-ext-configure gd --with-freetype --with-jpeg && \
-    docker-php-ext-configure sockets && \
-    docker-php-ext-configure intl && \
-    docker-php-ext-install pdo_mysql exif gd sockets mysqli calendar intl zip && \
-    { php -m | grep -qx mbstring || docker-php-ext-install mbstring; }
-
-# Pinned for reproducible builds; bump deliberately.
-RUN \
-    pecl install redis-6.3.0 && \
-    pecl install mongodb-2.5.8 && \
-    pecl install memcached-3.4.0 && \
-    pecl install imagick-3.8.1 && \
-    pecl clear-cache && \
-    docker-php-ext-enable redis.so && \
-    docker-php-ext-enable mongodb.so && \
-    docker-php-ext-enable memcached.so && \
-    docker-php-ext-enable imagick.so && \
-    docker-php-ext-enable intl && \
-    docker-php-source delete
+        linux-headers; \
+    \
+    docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp; \
+    docker-php-ext-install -j"$(nproc)" pdo_mysql exif gd sockets mysqli calendar intl zip; \
+    php -m | grep -qx mbstring || docker-php-ext-install mbstring; \
+    \
+    pecl install redis-6.3.0; \
+    pecl install mongodb-2.5.10; \
+    pecl install memcached-3.4.0; \
+    pecl install imagick-3.8.1; \
+    docker-php-ext-enable redis mongodb memcached imagick; \
+    pecl clear-cache; \
+    docker-php-source delete; \
+    rm -rf /tmp/pear ~/.pearrc; \
+    \
+    runDeps="$( \
+        scanelf --needed --nobanner --format '%n#p' --recursive /usr/local/lib/php/extensions \
+            | tr ',' '\n' \
+            | sort -u \
+            | awk 'system("[ -e /usr/local/lib/" $1 " ]") == 0 { next } { print "so:" $1 }' \
+    )"; \
+    apk add --no-cache --virtual .php-ext-rundeps $runDeps; \
+    apk add --no-cache icu-data-full; \
+    apk del --no-network .ext-deps; \
+    \
+    # Fail the build if any extension lost a shared library or did not load.
+    php -m > /tmp/php-m 2>&1; \
+    if grep -i -E 'warning|unable to load' /tmp/php-m; then exit 1; fi; \
+    for ext in pdo_mysql mysqli exif gd sockets calendar intl zip mbstring \
+               redis mongodb memcached imagick; do \
+        grep -qix "$ext" /tmp/php-m || { echo "missing PHP extension: $ext" >&2; exit 1; }; \
+    done; \
+    rm -f /tmp/php-m; \
+    php -r 'exit(function_exists("imagewebp") ? 0 : 1);' \
+        || { echo "gd was built without WebP support" >&2; exit 1; }; \
+    php -r 'exit(in_array("th", ResourceBundle::getLocales(""), true) ? 0 : 1);' \
+        || { echo "ICU has no Thai locale data (icu-data-full missing?)" >&2; exit 1; }
 
 ####  Setup OpenResty ###################
 # 1.31.9.1 (2026-11-23) bundles nginx 1.31.9, which fixes CVE-2026-123007,
@@ -71,17 +96,19 @@ ENV VAR_LOG_PREFIX=/opt/openresty/nginx/logs
 # NginX prefix is automatically set by OpenResty to $OPENRESTY_PREFIX/nginx
 # look for $ngx_prefix in https://github.com/openresty/ngx_openresty/blob/master/util/configure
 
-# Timezone
+# Timezone. tzdata is only needed to copy one zone file, so it is installed and
+# removed in the same RUN and never reaches an image layer. PHP uses its own
+# bundled timezone database (date.timezone in php-production.ini).
 ENV TIMEZONE=Asia/Bangkok
-RUN echo "Install Timezone ===========>>" \
- && apk add --update tzdata \
+RUN apk add --no-cache --virtual .tz tzdata \
  && cp /usr/share/zoneinfo/${TIMEZONE} /etc/localtime \
- && echo "${TIMEZONE}" > /etc/timezone
+ && echo "${TIMEZONE}" > /etc/timezone \
+ && apk del --no-network .tz
 
 RUN echo "==> Installing dependencies..." \
  && apk update \
  && apk add --virtual build-deps \
-    make gcc musl-dev \
+    make gcc musl-dev linux-headers \
     pcre2-dev openssl-dev zlib-dev ncurses-dev readline-dev \
     curl perl wget \
  && mkdir -p /root/ngx_openresty \
@@ -127,9 +154,9 @@ RUN echo "==> Installing dependencies..." \
  && ln -sf $OPENRESTY_PREFIX/bin/resty /usr/local/bin/resty \
  && ln -sf $OPENRESTY_PREFIX/luajit/bin/luajit-* $OPENRESTY_PREFIX/luajit/bin/lua \
  && ln -sf $OPENRESTY_PREFIX/luajit/bin/luajit-* /usr/local/bin/lua \
- && apk del build-deps tzdata \
+ && apk del build-deps \
  && apk update && apk upgrade \
- && apk add pcre2 openssl libcrypto3 libssl3 libgcc libstdc++ libuuid curl imagemagick ghostscript \
+ && apk add pcre2 openssl libcrypto3 libssl3 libgcc libstdc++ libuuid curl imagemagick ghostscript perl \
  && rm -rf /var/cache/apk/* \
  && rm -rf /root/ngx_openresty \
  && rm -f $NGINX_PREFIX/conf/*.default \

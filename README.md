@@ -59,15 +59,16 @@ reach it.
 
 | Layer | Details |
 | --- | --- |
-| PHP extensions (bundled) | `pdo_mysql`, `mysqli`, `exif`, `gd` (freetype + jpeg), `sockets`, `calendar`, `intl`, `zip`, `mbstring`; OPcache is part of the PHP core since 8.5 |
-| PHP extensions (PECL, pinned) | `redis` 6.3.0, `mongodb` 2.5.8, `memcached` 3.4.0, `imagick` 3.8.1 |
+| PHP extensions (bundled) | `pdo_mysql`, `mysqli`, `exif`, `gd` (freetype + jpeg + webp), `sockets`, `calendar`, `intl` (full ICU locale data, including Thai), `zip`, `mbstring`; OPcache is part of the PHP core since 8.5 |
+| PHP extensions (PECL, pinned) | `redis` 6.3.0, `mongodb` 2.5.10, `memcached` 3.4.0, `imagick` 3.8.1 |
 | Web server | OpenResty `1.31.9.1` (nginx 1.31.9), built from source; tarball verified by SHA256 |
 | NGINX modules | `http_ssl`, `http_v2`, `http_realip`, `http_flv`, `http_mp4`, `http_sub`, `http_stub_status`, LuaJIT, PCRE JIT, plus the modules bundled with OpenResty (no third-party modules) |
 | NGINX modules removed | `http_ssi`, `http_uwsgi`, `http_scgi` |
-| Tooling | Composer (`/usr/local/bin/composer`), `resty`, `lua`, ImageMagick, Ghostscript, curl |
-| Timezone | `Asia/Bangkok` (`TIMEZONE` in the Dockerfile) |
+| Tooling | Composer (`/usr/local/bin/composer`), `resty` (needs `perl`, installed for it), `lua`, ImageMagick, Ghostscript, curl |
+| Build toolchain | Not in the image. The compiler, `$PHPIZE_DEPS` and the `-dev` packages are installed and removed inside the `RUN` that builds the extensions; only the shared libraries the extensions link against are kept |
+| Timezone | `Asia/Bangkok` (`TIMEZONE` in the Dockerfile). Only that zone file is copied to `/etc/localtime`; the `tzdata` package is not kept |
 
-**Security status as of 2026-11-25:**
+**Security status as of 2026-12-05:**
 
 - PHP 8.5.13 contains the 19 November 2026 security release, including PHP-FPM
   CVE-2026-129289, CVE-2026-129291 and CVE-2026-129292.
@@ -76,6 +77,9 @@ reach it.
 - One nginx advisory is still open: CVE-2026-132779, fixed only in nginx 1.31.10. It affects only
   `ssl_early_data`, which is not enabled here. Do not enable it until OpenResty ships nginx 1.31.10
   or later.
+- Alpine packages are upgraded during the build (`apk upgrade`), not by the base image. A build
+  made on or after 2026-12-05 has OpenSSL 3.5.10-r0, libxml2 2.13.9-r5 and busybox 1.37.0-r32,
+  which fix CVEs that the `php:8.5.13-fpm-alpine3.24` base image still carries.
 
 ---
 
@@ -205,12 +209,33 @@ Know these two behaviours before using it as a base:
 
 If you do not need this contract, remove both `ONBUILD` lines before publishing the image.
 
+**The image has no compiler.** A child image that builds another PHP extension must install the
+toolchain and remove it in the same `RUN`:
+
+```dockerfile
+RUN apk add --no-cache --virtual .build $PHPIZE_DEPS \
+ && pecl install <extension> && docker-php-ext-enable <extension> \
+ && apk del .build
+```
+
+Add the `-dev` packages the extension needs to `.build`, and install its runtime libraries
+separately so that `apk del` does not remove them.
+
 ---
 
 ## Upgrading PHP and OpenResty
 
 Bump the pinned versions in the [Dockerfile](Dockerfile), then run
 `docker compose build --pull`. For OpenResty, also update `OPENRESTY_SHA256`.
+
+To pick up Alpine security patches without a version bump, run
+`docker compose build --pull --no-cache`. With the cache, Docker reuses the layer that ran
+`apk upgrade` for as long as the base image digest is unchanged, so `--pull` alone installs
+nothing new. To see what a running container is missing:
+
+```bash
+docker compose exec web sh -c 'apk update -q && apk upgrade --simulate'
+```
 
 To get the OpenResty checksum, download the tarball and its `.asc` signature from
 <https://openresty.org/en/download.html>. Verify the signature against key `A0E98066`, then take
@@ -262,7 +287,6 @@ in production.
 | --- | --- | --- |
 | No TLS | Traffic in cleartext | Terminate TLS on a reverse proxy, or configure `http_ssl` (compiled in). Then enable HSTS in `nginx.conf` |
 | Built-in `index.php` exposes `phpinfo()` | Leaks paths, extensions and configuration | Always mount or copy an application into `/var/www/html` |
-| Build toolchain (`$PHPIZE_DEPS`, `-dev` packages) stays in the final image | Larger image and attack surface | Move extension builds to a multi-stage build |
 | Two processes in one container | Supervised, but restarts are whole-container | Fine for single-node use; split for orchestrated environments |
 | `X-Frame-Options: SAMEORIGIN` globally | Pages cannot be embedded by other sites | Relax per application if it serves embeddable content |
 
