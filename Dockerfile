@@ -85,6 +85,12 @@ RUN set -eux; \
 # CVE-2026-123633, CVE-2026-121810 and the other nginx 1.31.9 advisories.
 # SHA256 taken from a tarball whose PGP signature was verified against
 # OpenResty's release key (A0E98066, Yichun Zhang).
+# The nginx 1.31.10 and 1.31.11 advisories (Nov-Dec 2026) are in no OpenResty
+# release yet; README "Security status" lists them and what they need to trigger.
+# http_mp4 and http_flv are deliberately not built: nothing here uses
+# pseudo-streaming (the `mp4`/`flv` directives), and the mp4 module alone had
+# three CVEs in 2026 (CVE-2026-27784, CVE-2026-32647, CVE-2026-141138).
+# .mp4/.flv files are still served as ordinary static files.
 ENV OPENRESTY_VERSION=1.31.9.1
 ENV OPENRESTY_SHA256=71d49935bdc186dafc1f4b0a8ba44dba1bf4abc8ca52d4621f2039ec8fdcc95f
 ENV OPENRESTY_PREFIX=/opt/openresty
@@ -135,9 +141,7 @@ RUN echo "==> Installing dependencies..." \
     --with-http_stub_status_module \
     --with-http_realip_module \
     --with-http_ssl_module \
-    --with-http_flv_module \
     --with-http_v2_module \
-    --with-http_mp4_module \
     --with-http_sub_module \
     --with-http_stub_status_module \
     --without-http_ssi_module \

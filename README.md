@@ -62,24 +62,40 @@ reach it.
 | PHP extensions (bundled) | `pdo_mysql`, `mysqli`, `exif`, `gd` (freetype + jpeg + webp), `sockets`, `calendar`, `intl` (full ICU locale data, including Thai), `zip`, `mbstring`; OPcache is part of the PHP core since 8.5 |
 | PHP extensions (PECL, pinned) | `redis` 6.3.0, `mongodb` 2.5.10, `memcached` 3.4.0, `imagick` 3.8.1 |
 | Web server | OpenResty `1.31.9.1` (nginx 1.31.9), built from source; tarball verified by SHA256 |
-| NGINX modules | `http_ssl`, `http_v2`, `http_realip`, `http_flv`, `http_mp4`, `http_sub`, `http_stub_status`, LuaJIT, PCRE JIT, plus the modules bundled with OpenResty (no third-party modules) |
-| NGINX modules removed | `http_ssi`, `http_uwsgi`, `http_scgi` |
+| NGINX modules | `http_ssl`, `http_v2`, `http_realip`, `http_sub`, `http_stub_status`, LuaJIT, PCRE JIT, plus the modules bundled with OpenResty (no third-party modules) |
+| NGINX modules removed | `http_ssi`, `http_uwsgi`, `http_scgi`; `http_mp4` and `http_flv` are not built (no pseudo-streaming; `.mp4`/`.flv` files are still served as static files) |
 | Tooling | Composer (`/usr/local/bin/composer`), `resty` (needs `perl`, installed for it), `lua`, ImageMagick, Ghostscript, curl |
 | Build toolchain | Not in the image. The compiler, `$PHPIZE_DEPS` and the `-dev` packages are installed and removed inside the `RUN` that builds the extensions; only the shared libraries the extensions link against are kept |
 | Timezone | `Asia/Bangkok` (`TIMEZONE` in the Dockerfile). Only that zone file is copied to `/etc/localtime`; the `tzdata` package is not kept |
 
-**Security status as of 2026-12-05:**
+**Security status as of 2026-12-11:**
 
-- PHP 8.5.13 contains the 19 November 2026 security release, including PHP-FPM
-  CVE-2026-129289, CVE-2026-129291 and CVE-2026-129292.
-- OpenResty 1.31.9.1 contains the nginx 1.31.9 fixes, including HTTP/2 CVE-2026-123007 and
-  CVE-2026-123633.
-- One nginx advisory is still open: CVE-2026-132779, fixed only in nginx 1.31.10. It affects only
-  `ssl_early_data`, which is not enabled here. Do not enable it until OpenResty ships nginx 1.31.10
-  or later.
+- PHP 8.5.13 is still the latest 8.5 release. It contains the 19 November 2026 security release,
+  including PHP-FPM CVE-2026-129289, CVE-2026-129291 and CVE-2026-129292, and session
+  CVE-2026-115560.
+- The four PECL extensions are at their latest stable releases.
+- OpenResty 1.31.9.1 is still the latest release. It contains the nginx 1.31.9 fixes, including
+  HTTP/2 CVE-2026-123007 and CVE-2026-123633.
+- Seven nginx advisories are still open. nginx fixed them in 1.31.10 (23 November) and in
+  1.31.11 / 1.30.9 (9 December), but no OpenResty release contains those versions yet. The shipped
+  configuration meets none of their conditions. Keep it that way until OpenResty ships nginx
+  1.31.11 or later, then bump `OPENRESTY_VERSION`:
+
+  | CVE | Needs | In this image |
+  | --- | --- | --- |
+  | CVE-2026-141138 | the `mp4` directive (buffer overflow on a crafted file) | `http_mp4` is not built |
+  | CVE-2026-141135 | HTTP/3 with OCSP stapling or `ssl_ocsp` | HTTP/3 is not built |
+  | CVE-2026-132779 | `ssl_early_data` | Not enabled |
+  | CVE-2026-141128 | TLS 1.3 | No TLS listener; terminate TLS on a reverse proxy |
+  | CVE-2026-141132 | `underscores_in_headers on` with a FastCGI backend | Off (the nginx default) |
+  | CVE-2026-141133 | a variable in `root` or `alias` (memory disclosure via `$document_root`) | `root` is the literal path `/var/www/html` |
+  | CVE-2026-137663 | a subrequest made while the request body is being discarded | The shipped config makes no subrequests. Lua `ngx.location.capture` and `mirror` do |
+
 - Alpine packages are upgraded during the build (`apk upgrade`), not by the base image. A build
-  made on or after 2026-12-05 has OpenSSL 3.5.10-r0, libxml2 2.13.9-r5 and busybox 1.37.0-r32,
-  which fix CVEs that the `php:8.5.13-fpm-alpine3.24` base image still carries.
+  made on or after 2026-12-11 has OpenSSL 3.5.10-r0, libxml2 2.13.9-r5, busybox 1.37.0-r32 and
+  sqlite-libs 3.54.1-r0. Together they fix CVEs that the `php:8.5.13-fpm-alpine3.24` base image
+  still carries; sqlite-libs 3.54.1-r0 alone fixes ten (CVE-2026-119371 to CVE-2026-119379 and
+  CVE-2026-119591).
 
 ---
 
@@ -285,7 +301,7 @@ in production.
 
 | Issue | Impact | Recommended action |
 | --- | --- | --- |
-| No TLS | Traffic in cleartext | Terminate TLS on a reverse proxy, or configure `http_ssl` (compiled in). Then enable HSTS in `nginx.conf` |
+| No TLS | Traffic in cleartext | Terminate TLS on a reverse proxy, then enable HSTS in `nginx.conf`. `http_ssl` is compiled in, but TLS here exposes CVE-2026-141128 until OpenResty ships nginx 1.31.11 |
 | Built-in `index.php` exposes `phpinfo()` | Leaks paths, extensions and configuration | Always mount or copy an application into `/var/www/html` |
 | Two processes in one container | Supervised, but restarts are whole-container | Fine for single-node use; split for orchestrated environments |
 | `X-Frame-Options: SAMEORIGIN` globally | Pages cannot be embedded by other sites | Relax per application if it serves embeddable content |
