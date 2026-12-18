@@ -3,12 +3,12 @@
 # upstream drops that Alpine release. To upgrade: bump these, then
 # `docker compose build --pull`.
 #
-# 8.5.13 (2026-11-19) carries the same November 2026 security fixes as 8.6.0.
+# 8.5.14 (2026-12-17) carries the same December 2026 security fixes as 8.6.1.
 # 8.6 is not used yet: the latest releases of imagick (3.8.1), redis (6.3.0)
 # and memcached (3.4.0) do not compile against it, and the php:8.6 images no
 # longer ship `pecl` (use PIE: https://github.com/php/pie). Move to 8.6 once
 # those extensions publish compatible releases.
-ARG PHP_VERSION=8.5.13
+ARG PHP_VERSION=8.5.14
 ARG ALPINE_VERSION=3.24
 FROM php:${PHP_VERSION}-fpm-alpine${ALPINE_VERSION}
 

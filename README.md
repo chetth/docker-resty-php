@@ -55,7 +55,7 @@ reach it.
 
 ## What Is Inside the Image
 
-**Base:** `php:8.5.13-fpm-alpine3.24`, pinned via `ARG PHP_VERSION` and `ARG ALPINE_VERSION`.
+**Base:** `php:8.5.14-fpm-alpine3.24`, pinned via `ARG PHP_VERSION` and `ARG ALPINE_VERSION`.
 
 | Layer | Details |
 | --- | --- |
@@ -68,14 +68,27 @@ reach it.
 | Build toolchain | Not in the image. The compiler, `$PHPIZE_DEPS` and the `-dev` packages are installed and removed inside the `RUN` that builds the extensions; only the shared libraries the extensions link against are kept |
 | Timezone | `Asia/Bangkok` (`TIMEZONE` in the Dockerfile). Only that zone file is copied to `/etc/localtime`; the `tzdata` package is not kept |
 
-**Security status as of 2026-12-11:**
+**Security status as of 2026-12-18:**
 
-- PHP 8.5.13 is still the latest 8.5 release. It contains the 19 November 2026 security release,
-  including PHP-FPM CVE-2026-129289, CVE-2026-129291 and CVE-2026-129292, and session
-  CVE-2026-115560.
-- The four PECL extensions are at their latest stable releases.
+- PHP 8.5.14 is the latest 8.5 release. It is the 17 December 2026 security release, with the
+  same 15 CVE fixes as 8.6.1. These apply to this image:
+  - session CVE-2026-150728: leaks whether a path exists in strict mode, which this image enables;
+  - shell escaping CVE-2026-128988: command injection with legacy charsets;
+  - mysqlnd CVE-2026-151070 (SQL injection when the connection charset is gb18030) and
+    CVE-2026-151083 (over-reads on packets from a malicious server);
+  - OPcache CVE-2026-150690 and CVE-2026-150691;
+  - core CVE-2024-8928 (temporary files left by aborted requests can fill the disk) and date
+    CVE-2026-150739 (denial of service in `DateTimeZone::getTransitions()`);
+  - PHP-FPM CVE-2026-150387: XSS in the sample status page. Here `/fpm-status` answers only
+    127.0.0.1.
+
+  The other six are in code this image does not have: the Apache module, PDO_Firebird, SOAP and
+  ZTS builds.
+- redis 6.3.0, memcached 3.4.0 and imagick 3.8.1 are the latest stable releases. mongodb 2.5.11
+  and 2.6.0 (17 December) contain no security fixes; 2.5.10 already has CVE-2026-143881.
 - OpenResty 1.31.9.1 is still the latest release. It contains the nginx 1.31.9 fixes, including
-  HTTP/2 CVE-2026-123007 and CVE-2026-123633.
+  HTTP/2 CVE-2026-123007 and CVE-2026-123633. OpenResty's repository has prepared 1.31.11.1 (commit
+  of 10 December), but it is not released yet.
 - Seven nginx advisories are still open. nginx fixed them in 1.31.10 (23 November) and in
   1.31.11 / 1.30.9 (9 December), but no OpenResty release contains those versions yet. The shipped
   configuration meets none of their conditions. Keep it that way until OpenResty ships nginx
@@ -91,11 +104,14 @@ reach it.
   | CVE-2026-141133 | a variable in `root` or `alias` (memory disclosure via `$document_root`) | `root` is the literal path `/var/www/html` |
   | CVE-2026-137663 | a subrequest made while the request body is being discarded | The shipped config makes no subrequests. Lua `ngx.location.capture` and `mirror` do |
 
-- Alpine packages are upgraded during the build (`apk upgrade`), not by the base image. A build
-  made on or after 2026-12-11 has OpenSSL 3.5.10-r0, libxml2 2.13.9-r5, busybox 1.37.0-r32 and
-  sqlite-libs 3.54.1-r0. Together they fix CVEs that the `php:8.5.13-fpm-alpine3.24` base image
-  still carries; sqlite-libs 3.54.1-r0 alone fixes ten (CVE-2026-119371 to CVE-2026-119379 and
-  CVE-2026-119591).
+- Alpine packages are upgraded during the build (`apk upgrade`), not by the base image. An x86_64
+  (amd64) build made on or after 2026-12-18 has OpenSSL 3.5.10-r0, libxml2 2.13.9-r5, busybox
+  1.37.0-r35 and sqlite-libs 3.54.1-r1. Since 2026-12-11, busybox r33 to r35 fixed CVE-2025-60876,
+  CVE-2026-124747 and CVE-2026-38753 to CVE-2026-38755, and sqlite-libs 3.54.1-r1 fixed
+  CVE-2026-119586.
+- Alpine's aarch64 (arm64) mirror is behind. On 2026-12-18 it still served busybox 1.37.0-r32 and
+  sqlite-libs 3.54.1-r0, so an arm64 build (for example on an Apple Silicon Mac) lacks those six
+  fixes. Rebuild it with `--no-cache` once the mirror has caught up.
 
 ---
 
@@ -192,7 +208,7 @@ is the precondition for PHP-FPM request smuggling CVE-2026-129289.
 
 | Name | Kind | Default | Purpose |
 | --- | --- | --- | --- |
-| `PHP_VERSION` / `ALPINE_VERSION` | `ARG` | `8.5.13` / `3.24` | Base image `php:<PHP_VERSION>-fpm-alpine<ALPINE_VERSION>` |
+| `PHP_VERSION` / `ALPINE_VERSION` | `ARG` | `8.5.14` / `3.24` | Base image `php:<PHP_VERSION>-fpm-alpine<ALPINE_VERSION>` |
 | `OPENRESTY_VERSION` / `OPENRESTY_SHA256` | `ENV` | `1.31.9.1` / pinned | OpenResty release and its checksum |
 | `OPENRESTY_PREFIX` / `NGINX_CONF` | `ENV` | `/opt/openresty` / `/opt/openresty/nginx/conf` | Install paths |
 | `TIMEZONE` | `ENV` | `Asia/Bangkok` | Container timezone |
