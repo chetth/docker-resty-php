@@ -68,9 +68,9 @@ reach it.
 | Build toolchain | Not in the image. The compiler, `$PHPIZE_DEPS` and the `-dev` packages are installed and removed inside the `RUN` that builds the extensions; only the shared libraries the extensions link against are kept |
 | Timezone | `Asia/Bangkok` (`TIMEZONE` in the Dockerfile). Only that zone file is copied to `/etc/localtime`; the `tzdata` package is not kept |
 
-**Security status as of 2026-12-18:**
+**Security status as of 2026-12-26:**
 
-- PHP 8.5.14 is the latest 8.5 release. It is the 17 December 2026 security release, with the
+- PHP 8.5.14 is still the latest 8.5 release. It is the 17 December 2026 security release, with the
   same 15 CVE fixes as 8.6.1. These apply to this image:
   - session CVE-2026-150728: leaks whether a path exists in strict mode, which this image enables;
   - shell escaping CVE-2026-128988: command injection with legacy charsets;
@@ -84,15 +84,17 @@ reach it.
 
   The other six are in code this image does not have: the Apache module, PDO_Firebird, SOAP and
   ZTS builds.
-- redis 6.3.0, memcached 3.4.0 and imagick 3.8.1 are the latest stable releases. mongodb 2.5.11
-  and 2.6.0 (17 December) contain no security fixes; 2.5.10 already has CVE-2026-143881.
+- memcached 3.4.0 and imagick 3.8.1 are the latest stable releases. redis 6.4.0 (22 December) and
+  mongodb 2.5.11 / 2.6.0 (17 December) are newer but fix no CVE, so the image keeps redis 6.3.0
+  and mongodb 2.5.10, which already has CVE-2026-143881. redis 6.4.0 also changes some behavior;
+  read its upgrade notes before moving to it.
 - OpenResty 1.31.9.1 is still the latest release. It contains the nginx 1.31.9 fixes, including
   HTTP/2 CVE-2026-123007 and CVE-2026-123633. OpenResty's repository has prepared 1.31.11.1 (commit
   of 10 December), but it is not released yet.
-- Seven nginx advisories are still open. nginx fixed them in 1.31.10 (23 November) and in
-  1.31.11 / 1.30.9 (9 December), but no OpenResty release contains those versions yet. The shipped
-  configuration meets none of their conditions. Keep it that way until OpenResty ships nginx
-  1.31.11 or later, then bump `OPENRESTY_VERSION`:
+- Seven nginx advisories are still open, and nginx has published no new one since 9 December. nginx
+  fixed them in 1.31.10 (23 November) and in 1.31.11 / 1.30.9 (9 December), but no OpenResty
+  release contains those versions yet. The shipped configuration meets none of their conditions.
+  Keep it that way until OpenResty ships nginx 1.31.11 or later, then bump `OPENRESTY_VERSION`:
 
   | CVE | Needs | In this image |
   | --- | --- | --- |
@@ -104,14 +106,14 @@ reach it.
   | CVE-2026-141133 | a variable in `root` or `alias` (memory disclosure via `$document_root`) | `root` is the literal path `/var/www/html` |
   | CVE-2026-137663 | a subrequest made while the request body is being discarded | The shipped config makes no subrequests. Lua `ngx.location.capture` and `mirror` do |
 
-- Alpine packages are upgraded during the build (`apk upgrade`), not by the base image. An x86_64
-  (amd64) build made on or after 2026-12-18 has OpenSSL 3.5.10-r0, libxml2 2.13.9-r5, busybox
-  1.37.0-r35 and sqlite-libs 3.54.1-r1. Since 2026-12-11, busybox r33 to r35 fixed CVE-2025-60876,
+- Alpine packages are upgraded during the build (`apk upgrade`), not by the base image. A build
+  made on or after 2026-12-26 has OpenSSL 3.5.10-r0, libxml2 2.13.9-r5, busybox 1.37.0-r35 and
+  sqlite-libs 3.54.1-r1, on both x86_64 and aarch64. busybox r33 to r35 fixed CVE-2025-60876,
   CVE-2026-124747 and CVE-2026-38753 to CVE-2026-38755, and sqlite-libs 3.54.1-r1 fixed
   CVE-2026-119586.
-- Alpine's aarch64 (arm64) mirror is behind. On 2026-12-18 it still served busybox 1.37.0-r32 and
-  sqlite-libs 3.54.1-r0, so an arm64 build (for example on an Apple Silicon Mac) lacks those six
-  fixes. Rebuild it with `--no-cache` once the mirror has caught up.
+- Alpine's aarch64 (arm64) mirror published those builds later than x86_64: on 2026-12-18 it still
+  served busybox 1.37.0-r32 and sqlite-libs 3.54.1-r0. An arm64 image built around then (for
+  example on an Apple Silicon Mac) lacks those six fixes; rebuild it with `--no-cache`.
 
 ---
 
@@ -273,9 +275,9 @@ To get the OpenResty checksum, download the tarball and its `.asc` signature fro
 <https://openresty.org/en/download.html>. Verify the signature against key `A0E98066`, then take
 the SHA256 of the verified file.
 
-**PHP 8.6 is not used yet.** The current releases of imagick (3.8.1), redis (6.3.0) and memcached
-(3.4.0) fail to compile against PHP 8.6.0. The php:8.6 images also no longer include `pecl` or
-`mbstring`. Moving to 8.6 means:
+**PHP 8.6 is not used yet.** imagick 3.8.1 and memcached 3.4.0, their current releases, fail to
+compile against PHP 8.6.0, and so does redis 6.3.0, the version pinned here (redis 6.4.0 has not
+been tried). The php:8.6 images also no longer include `pecl` or `mbstring`. Moving to 8.6 means:
 
 - waiting for compatible extension releases;
 - installing extensions with [PIE](https://github.com/php/pie) instead of `pecl`.
